@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import streamlit as st
+import json
+import uuid
 import sqlite3
 import pandas as pd
 import numpy as np
 import plotly.express as px
 import psycopg
-import json
+import streamlit as st
 from src.update_neuron import insert_neuron_record, to_sd, update_neuron
 from src.ml_pipeline import (
     FEATURE_COLS,
@@ -635,6 +636,74 @@ df = load_data()
 st.sidebar.caption("Source : Supabase" if _get_supabase_url() else "Source : SQLite local")
 
 
+def _get_session_id() -> str:
+    if "_audit_session_id" not in st.session_state:
+        st.session_state["_audit_session_id"] = uuid.uuid4().hex[:12]
+    return st.session_state["_audit_session_id"]
+
+
+def log_audit_event(
+    event_type: str,
+    lang: str | None = None,
+    tab_name: str | None = None,
+    cell_id: str | None = None,
+    record_type: str | None = None,
+    rows_affected: int | None = None,
+    details: dict | None = None,
+) -> None:
+    """Enregistre un événement d'usage ou de modification dans Supabase PostgreSQL."""
+    db_url = _get_supabase_url()
+    if not db_url:
+        return
+
+    try:
+        with psycopg.connect(db_url, connect_timeout=5) as pg_conn:
+            pg_conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    id BIGSERIAL PRIMARY KEY,
+                    logged_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    session_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    tab_name TEXT,
+                    lang TEXT,
+                    cell_id TEXT,
+                    record_type TEXT,
+                    rows_affected INTEGER,
+                    details JSONB
+                )
+                """
+            )
+            pg_conn.execute(
+                """
+                INSERT INTO audit_events (
+                    session_id,
+                    event_type,
+                    tab_name,
+                    lang,
+                    cell_id,
+                    record_type,
+                    rows_affected,
+                    details
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                """,
+                (
+                    _get_session_id(),
+                    event_type,
+                    tab_name,
+                    lang,
+                    cell_id,
+                    record_type,
+                    rows_affected,
+                    json.dumps(details or {}),
+                ),
+            )
+            pg_conn.commit()
+    except Exception:
+        pass
+
+
 @st.cache_resource(show_spinner=False)
 def _fit_cached_classifier(
     df_fingerprint: tuple[tuple[str, object], ...],
@@ -668,6 +737,21 @@ def get_trained_model(df):
 # --- BARRE LATÉRALE (FILTRES GLOBAUX) ---
 lang_choice = st.sidebar.selectbox("Langue / Language", ["Français", "English"])
 t = LANGUAGES[lang_choice]
+
+if not st.session_state.get("_audit_page_connected"):
+    log_audit_event(
+        event_type="page_connect",
+        lang=lang_choice,
+        details={"n_records_loaded": len(df)},
+    )
+    st.session_state["_audit_page_connected"] = True
+
+if st.session_state.get("_audit_last_lang") != lang_choice:
+    log_audit_event(
+        event_type="lang_select",
+        lang=lang_choice,
+    )
+    st.session_state["_audit_last_lang"] = lang_choice
 
 st.sidebar.title(t["sidebar_header"])
 st.sidebar.markdown("---")
@@ -1371,7 +1455,7 @@ def _has_write_access(lang: str) -> bool:
 
 
 # ==========================================
-# ONGLET 5 : AJOUTER / METTRE À JOUR / SUPPRIMER
+# ONGLET 5 : MODIFICATION DE LA DATABASE
 # ==========================================
 with tab5:
     st.subheader(t["t4_sub"])
@@ -1517,6 +1601,14 @@ with tab5:
                     record["source"] = clean_source
                     insert_neuron_record(db_path=DB_PATH, record=record)
                     st.cache_data.clear()
+                    log_audit_event(
+                        event_type="neuron_insert",
+                        lang=lang_choice,
+                        tab_name=t["tabs"][4],
+                        cell_id=clean_id,
+                        record_type=str(record.get("record_type") or "single_cell"),
+                        rows_affected=1,
+                    )
                     st.success(t["t4_success"].format(clean_id))
 
         elif mode == t["t4_mode_update"]:
@@ -1711,6 +1803,15 @@ with tab5:
                             **non_empty_payload,
                         )
                         st.cache_data.clear()
+                        log_audit_event(
+                            event_type="neuron_update",
+                            lang=lang_choice,
+                            tab_name=t["tabs"][4],
+                            cell_id=selected_cell,
+                            record_type=record_type_upd,
+                            rows_affected=rows_updated,
+                            details={"updated_keys": list(non_empty_payload.keys())},
+                        )
                         if rows_updated > 0:
                             st.success(t["t4_update_success"].format(selected_cell))
                             st.rerun()
@@ -1767,11 +1868,18 @@ with tab5:
                             cell_id=selected_to_del,
                         )
                         st.cache_data.clear()
+                        log_audit_event(
+                            event_type="neuron_delete",
+                            lang=lang_choice,
+                            tab_name=t["tabs"][4],
+                            cell_id=selected_to_del,
+                            rows_affected=deleted_count,
+                        )
                         if deleted_count > 0:
                             st.success(t["t4_delete_success"].format(selected_to_del))
                             st.rerun()
                         else:
-                            st.info(t["t4_delete_noop"].format(selected_to_del))
+                            st.info(t["t4_update_noop"].format(selected_to_del))
 
 
 # ==========================================
@@ -1779,6 +1887,7 @@ with tab5:
 # ==========================================
 with tab4:
     render_modeling_tab(df_filtered, t)
+
 
 
                 # streamlit run app.py
