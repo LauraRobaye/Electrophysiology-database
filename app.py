@@ -40,11 +40,11 @@ LANGUAGES = {
         "main_title": "NEURO-ELECTROPHY DATABASE",
         "main_subtitle": "> **Database interactive, collaborative & comparative** — Tranches aiguës VS Cultures organotypiques VS Cultures cellulaires",
         "tabs": [
-            "01 // DATABASE", 
-            "02 // ACP", 
-            "03 // RANDOM FOREST", 
+            "01 // DATABASE",
+            "02 // ACP",
+            "03 // RANDOM FOREST",
             "04 // MODÉLISATION IN SILICO",
-            "05 // INSERTION"
+            "05 // MODIFICATION DE LA DATABASE",
         ],
         # --- Onglet 1 ---
         "t1_sub": "Aperçu du jeu de données filtré",
@@ -179,11 +179,11 @@ LANGUAGES = {
         "main_title": "NEURO-ELECTROPHY DATABASE",
         "main_subtitle": "> **Comparative, interactive, and collaborative** — Acute slices VS Organotypic cultures VS Cell cultures",
         "tabs": [
-            "01 // DATABASE", 
-            "02 // PCA", 
-            "03 // RANDOM FOREST", 
+            "01 // DATABASE",
+            "02 // PCA",
+            "03 // RANDOM FOREST",
             "04 // IN SILICO MODELING",
-            "05 // INSERTION"
+            "05 // DATABASE MODIFICATION",
         ],
         # --- Tab 1 ---
         "t1_sub": "Filtered Dataset Overview",
@@ -281,7 +281,7 @@ LANGUAGES = {
         "t4_delete_btn": "Delete permanently",
         "t4_delete_err_confirm": "Check the confirmation box before deleting.",
         "t4_delete_success": "Neuron '{0}' has been deleted.",
-        
+
         # --- Tab 5 (Modeling) ---
         "t5_header": "In Silico Calibration & Modeling (LIF / Hodgkin-Huxley)",
         "t5_desc": "Extract biophysical parameters validated by literature (native neurons or WT/Mutant expression systems) to build computational models and reduce animal experimentation.",
@@ -306,9 +306,10 @@ LANGUAGES = {
         "t5_btn_sim": "Simulate Live Preview (LIF - Euler Integration)",
         "t5_sim_ok": "Numerical simulation successfully executed from extracted parameters!",
         "t5_dl_py": "Download Python Script (.py)",
-        "t5_dl_json": "Download JSON / NeuroML Profile (.json)", 
-    }
+        "t5_dl_json": "Download JSON / NeuroML Profile (.json)",
+    },
 }
+
 RF_TRANSLATIONS = {
     "fr": {
         "rf_title": "Classification neuronale multi-classe (Random Forest)",
@@ -347,6 +348,10 @@ RF_TRANSLATIONS = {
         "input_custom_identity": "Or enter another label (will be harmonized)",
     },
 }
+
+NON_NA_REQUIRED_COLS = {"cell_id", "source"}
+AUTO_IGNORED_COLS = {"id", "created_at", "updated_at"}
+
 FIELD_LABELS_BY_LANG = {
     "Français": {
         "cell_id": "Identifiant cellule (cell_id) *",
@@ -358,6 +363,7 @@ FIELD_LABELS_BY_LANG = {
         "age_or_div": "Âge ou DIV (age_or_div)",
         "species": "Espèce",
         "n_cells": "Nombre de cellules (n_cells)",
+        "reference_doi": "DOI / Référence (reference_doi)",
         "rmp_mv": "RMP (mV)",
         "tau_ms": "Constante de temps tau (ms)",
         "cm_pf": "Capacitance membranaire Cm (pF)",
@@ -378,6 +384,7 @@ FIELD_LABELS_BY_LANG = {
         "age_or_div": "Age or DIV (age_or_div)",
         "species": "Species",
         "n_cells": "Number of cells (n_cells)",
+        "reference_doi": "DOI / Reference (reference_doi)",
         "rmp_mv": "RMP (mV)",
         "tau_ms": "Membrane time constant tau (ms)",
         "cm_pf": "Membrane capacitance Cm (pF)",
@@ -391,25 +398,64 @@ FIELD_LABELS_BY_LANG = {
 }
 
 
-def render_field_with_na(col_name: str, series_dtype, key_prefix: str = "ins", lang: str = "Français"):
+def _is_present(val) -> bool:
+    if val is None:
+        return False
+    if isinstance(val, (list, tuple, dict, set, np.ndarray, pd.Series)):
+        return len(val) > 0
+    try:
+        return not bool(pd.isna(val))
+    except Exception:
+        return True
+
+
+def render_field_with_na(
+    col_name: str,
+    series_dtype,
+    key_prefix: str = "ins",
+    lang: str = "Français",
+    initial_value=None,
+    read_only: bool = False,
+):
     """Rend un champ adapté au type de colonne avec option 'Non rapporté' / 'Not reported'."""
     t_local = LANGUAGES.get(lang, LANGUAGES["Français"])
     labels_map = FIELD_LABELS_BY_LANG.get(lang, FIELD_LABELS_BY_LANG["Français"])
     label = labels_map.get(col_name, col_name)
     is_required_no_na = col_name in NON_NA_REQUIRED_COLS
+    has_init = _is_present(initial_value)
+
+    if read_only:
+        init_txt = "" if not has_init else str(initial_value)
+        return (
+            st.text_input(
+                label,
+                value=init_txt,
+                disabled=True,
+                key=f"{key_prefix}_{col_name}_ro",
+            ).strip()
+            or None
+        )
 
     if is_required_no_na:
+        init_txt = "" if not has_init else str(initial_value)
         val = st.text_input(
             label,
+            value=init_txt,
             placeholder=t_local["t4_required_ph"],
             key=f"{key_prefix}_{col_name}_txt",
         ).strip()
         return val if val else None
 
+    default_na = (
+        (not has_init)
+        if key_prefix.startswith("upd")
+        else (True if col_name not in {"brain_region"} else False)
+    )
+
     col_input, col_na = st.columns([4, 1.3], vertical_alignment="bottom")
     not_reported = col_na.checkbox(
         t_local["t4_not_reported"],
-        value=True if col_name not in {"brain_region"} else False,
+        value=default_na,
         key=f"{key_prefix}_{col_name}_na",
     )
 
@@ -431,36 +477,40 @@ def render_field_with_na(col_name: str, series_dtype, key_prefix: str = "ins", l
         return None
 
     if pd.api.types.is_integer_dtype(series_dtype) and col_name not in FEATURE_COLS:
+        init_int = int(initial_value) if has_init else 1
         val = col_input.number_input(
             label,
-            value=1,
+            value=init_int,
             step=1,
             key=f"{key_prefix}_{col_name}_int",
         )
         return int(val)
 
     if pd.api.types.is_float_dtype(series_dtype) or col_name in FEATURE_COLS:
+        init_flt = float(initial_value) if has_init else 0.0
         val = col_input.number_input(
             label,
-            value=0.0,
+            value=init_flt,
             step=0.1,
             format="%.4f",
             key=f"{key_prefix}_{col_name}_flt",
         )
         return float(val)
 
+    init_str = str(initial_value) if has_init else ""
     val = col_input.text_input(
         label,
-        value="",
+        value=init_str,
         key=f"{key_prefix}_{col_name}_str",
     ).strip()
     return val if val else None
+
 
 # Configuration de la page
 st.set_page_config(
     page_title="Neuro-Electrophys Database",
     page_icon="🧠",
-    layout="wide"
+    layout="wide",
 )
 
 # ==========================================
@@ -468,27 +518,23 @@ st.set_page_config(
 # ==========================================
 st.markdown("""
 <style>
-    /* Fond général gris clair */
     .stApp {
         background-color: #F4F4F4;
         color: #111111;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
-    
-    /* Barre latérale brute avec bordure marquée */
+
     [data-testid="stSidebar"] {
         background-color: #EBEBEB;
         border-right: 2px solid #111111;
     }
-    
-    /* Titres et en-têtes tranchés */
+
     h1, h2, h3 {
         color: #002FA7 !important;
         font-weight: 800;
         letter-spacing: -0.5px;
     }
-    
-    /* Boutons style brutaliste (Blocs pleins, bordures nettes) */
+
     .stButton>button, .stFormSubmitButton>button {
         background-color: #002FA7 !important;
         color: #FFFFFF !important;
@@ -498,14 +544,13 @@ st.markdown("""
         box-shadow: 3px 3px 0px #111111;
         transition: all 0.1s ease;
     }
-    
+
     .stButton>button:hover, .stFormSubmitButton>button:hover {
         background-color: #111111 !important;
         box-shadow: 1px 1px 0px #002FA7;
         transform: translate(2px, 2px);
     }
-    
-    /* Bouton de téléchargement */
+
     .stDownloadButton>button {
         background-color: #111111 !important;
         color: #FFFFFF !important;
@@ -514,8 +559,7 @@ st.markdown("""
         font-weight: 700;
         box-shadow: 3px 3px 0px #002FA7;
     }
-    
-    /* Conteneurs de métriques et boîtes d'information */
+
     [data-testid="stMetric"], .stAlert {
         background-color: #FFFFFF;
         border: 2px solid #111111;
@@ -523,12 +567,11 @@ st.markdown("""
         box-shadow: 4px 4px 0px #111111;
         padding: 15px;
     }
-    
-    /* Onglets de navigation bruts */
+
     .stTabs [data-baseweb="tab-list"] {
         gap: 8px;
     }
-    
+
     .stTabs [data-baseweb="tab"] {
         background-color: #E0E0E0;
         border: 2px solid #111111;
@@ -537,13 +580,12 @@ st.markdown("""
         font-weight: 700;
         padding: 10px 20px;
     }
-    
+
     .stTabs [aria-selected="true"] {
         background-color: #002FA7 !important;
         color: #FFFFFF !important;
     }
-    
-    /* Tableaux et dataframes */
+
     [data-testid="stDataFrame"] {
         border: 2px solid #111111;
     }
@@ -551,22 +593,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 DB_PATH = "data/electrophys_database.db"
-
-FEATURE_COLS = [
-    'rmp_mv', 'tau_ms', 'cm_pf', 
-    'rheobase_pa', 'ap_threshold_mv', 'ap_amplitude_mv', 
-    'ap_half_width_ms', 'ahp_amplitude_mv', 'ahp_duration_ms'
-]
-
-# Fonction de chargement et nettoyage des données
-DB_PATH = "data/electrophys_database.db"
 PUBLIC_DB_PATH = "data/public_electrophys.db"
-
-FEATURE_COLS = [
-    'rmp_mv', 'tau_ms', 'cm_pf',
-    'rheobase_pa', 'ap_threshold_mv', 'ap_amplitude_mv',
-    'ap_half_width_ms', 'ahp_amplitude_mv', 'ahp_duration_ms'
-]
 
 
 def _get_supabase_url() -> str | None:
@@ -577,7 +604,6 @@ def _get_supabase_url() -> str | None:
         return None
 
 
-# Fonction de chargement et nettoyage des données
 @st.cache_data(ttl=60)
 def load_data():
     db_url = _get_supabase_url()
@@ -600,15 +626,15 @@ def load_data():
     for col in FEATURE_COLS:
         if col in df.columns:
             if df[col].dtype == object:
-                df[col] = df[col].astype(str).str.replace(',', '.', regex=False)
-            df[col] = pd.to_numeric(df[col], errors='coerce')
+                df[col] = df[col].astype(str).str.replace(",", ".", regex=False)
+            df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
 
 
 df = load_data()
 st.sidebar.caption("Source : Supabase" if _get_supabase_url() else "Source : SQLite local")
 
-# --- Fonctions utilistaires, helpers ---
+
 @st.cache_resource(show_spinner=False)
 def _fit_cached_classifier(
     df_fingerprint: tuple[tuple[str, object], ...],
@@ -638,38 +664,39 @@ def get_trained_model(df):
     )
     return model, class_counts, X, y
 
+
 # --- BARRE LATÉRALE (FILTRES GLOBAUX) ---
 lang_choice = st.sidebar.selectbox("Langue / Language", ["Français", "English"])
-t = LANGUAGES[lang_choice]  # 't' contient tous les textes de la langue choisie
+t = LANGUAGES[lang_choice]
 
 st.sidebar.title(t["sidebar_header"])
 st.sidebar.markdown("---")
 st.sidebar.markdown(t["sidebar_desc"])
 
-regions_disponibles = df['brain_region'].dropna().unique().tolist()
+regions_disponibles = df["brain_region"].dropna().unique().tolist()
 selected_regions = st.sidebar.multiselect(
     t["regions_label"],
     options=regions_disponibles,
-    default=regions_disponibles
+    default=regions_disponibles,
 )
 
-sources_disponibles = df['source'].dropna().unique().tolist()
+sources_disponibles = df["source"].dropna().unique().tolist()
 selected_sources = st.sidebar.multiselect(
     t["sources_label"],
     options=sources_disponibles,
-    default=sources_disponibles
+    default=sources_disponibles,
 )
 
 has_region_filter = len(selected_regions) < len(regions_disponibles)
 region_mask = (
-    df['brain_region'].isin(selected_regions)
+    df["brain_region"].isin(selected_regions)
     if has_region_filter
-    else (df['brain_region'].isin(selected_regions) | df['brain_region'].isna())
+    else (df["brain_region"].isin(selected_regions) | df["brain_region"].isna())
 )
 
 df_filtered = df[
-    region_mask &
-    df['source'].isin(selected_sources)
+    region_mask
+    & df["source"].isin(selected_sources)
 ].copy()
 
 st.sidebar.markdown("---")
@@ -680,25 +707,20 @@ st.title("NEURO-ELECTROPHY INTERACTIVE DATABASE")
 st.markdown(t["main_subtitle"])
 st.markdown("---")
 
+
 # ==========================================
 # FONCTION : VOLET MODÉLISATION IN SILICO
 # ==========================================
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.express as px
-
 def render_modeling_tab(df, t):
     st.header(t["t5_header"])
     st.markdown(t["t5_desc"])
     st.caption("DEBUG: onglet modélisation in silico uniquement")
 
-    # --- 1. FILTRES BIOLOGIQUES & BIOPHYSIQUES ---
     col1, col2, col3 = st.columns(3)
     with col1:
         regions = ["Toutes" if lang_choice == "Français" else "All"] + sorted(df["brain_region"].dropna().unique().tolist())
         sel_region = st.selectbox(t["t5_reg"], regions, key="mod_reg")
-    
+
     sub_df = df.copy()
     if sel_region not in ["Toutes", "All"]:
         sub_df = sub_df[sub_df["brain_region"] == sel_region]
@@ -715,7 +737,6 @@ def render_modeling_tab(df, t):
     if sel_id not in ["Toutes", "All"]:
         sub_df = sub_df[sub_df["known_identity"] == sel_id]
 
-    # Filtres spécifiques canaux ioniques (WT vs Mutants) si les colonnes existent
     if "genotype_status" in sub_df.columns and "channel_target" in sub_df.columns:
         c_col1, c_col2, c_col3 = st.columns(3)
         with c_col1:
@@ -742,7 +763,6 @@ def render_modeling_tab(df, t):
         st.warning(t["t5_warn"])
         return
 
-    # --- 2. EXTRACTION INTELLIGENTE DES PARAMÈTRES ---
     def get_median_std(col):
         if col in sub_df.columns and not sub_df[col].dropna().empty:
             vals = pd.to_numeric(sub_df[col], errors="coerce").dropna()
@@ -789,7 +809,6 @@ def render_modeling_tab(df, t):
     C_m = cm if cm is not None else round((tau_m / R_in) * 1000.0, 1)
     g_L = round(1000.0 / R_in, 3) if R_in > 0 else 4.0
 
-    # --- 3. AFFICHAGE DES MÉTRIQUES ---
     st.subheader(t["t5_sec1"])
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("E_L (RMP)", f"{E_L} mV", f"± {rmp_sd}" if rmp_sd else "Default" if lang_choice == "English" else "Défaut")
@@ -806,33 +825,31 @@ def render_modeling_tab(df, t):
         c3.metric("V_1/2", f"{v_half} mV" if v_half is not None else "N/A", f"± {v_half_sd}" if v_half_sd else "")
         c4.metric("Slope (k)", f"{slope_k} mV" if slope_k is not None else "N/A")
 
-    # --- SOURCES BIBLIOGRAPHIQUES & DOI ---
     st.subheader(t["t5_sec3"])
     sources_list = sub_df["source"].dropna().unique().tolist() if "source" in sub_df.columns else []
     dois_list = sub_df["doi"].dropna().unique().tolist() if "doi" in sub_df.columns else []
     cell_ids_list = sub_df["cell_id"].dropna().unique().tolist() if "cell_id" in sub_df.columns else []
 
-    st.markdown(t["t5_orig"].format(', '.join(map(str, sources_list))))
-    
+    st.markdown(t["t5_orig"].format(", ".join(map(str, sources_list))))
+
     if dois_list:
         st.markdown(t["t5_dois"])
         for d in dois_list:
-            doi_url = d if d.startswith("http") else f"https://doi.org/{d}"
+            doi_url = d if str(d).startswith("http") else f"https://doi.org/{d}"
             st.markdown(f"- [{d}]({doi_url})")
     else:
         st.info(t["t5_nodoi"])
-        
+
     with st.expander(t["t5_expand"]):
         st.write(cell_ids_list)
     st.caption(t["t5_capt"])
 
-    # --- SCRIPT DE SIMULATION ---
     st.subheader(t["t5_sec4"])
     formalism = st.radio(
         t["t5_form"],
         ["Leaky Integrate-and-Fire (Brian2)", "Hodgkin-Huxley / Ion current (Python / NEURON)"],
         horizontal=True,
-        key="mod_formalism"
+        key="mod_formalism",
     )
 
     if formalism == "Leaky Integrate-and-Fire (Brian2)":
@@ -860,7 +877,6 @@ mon = StateMonitor(neuron, 'V', record=True)
 run(500 * ms)
 '''
     else:
-        area_str = f"{soma_area} um^2" if soma_area else "Non specified"
         g_max_val = f"{g_max} * nS" if g_max is not None else "None"
         v_half_val = f"{v_half} * mV" if v_half is not None else "None"
         slope_val = f"{slope_k} * mV" if slope_k is not None else "None"
@@ -884,18 +900,17 @@ hh_channel_config = {{
 
     st.code(code_out, language="python")
 
-    # --- BOUTON « SIMULER UN APERÇU EN DIRECT » (EULER + PLOTLY) ---
     if st.button(t["t5_btn_sim"]):
         T_total = 200.0
         dt = 0.1
         steps = int(T_total / dt)
         time_arr = np.linspace(0, T_total, steps)
         v_trace = np.zeros(steps)
-        
+
         v_current = E_L
         v_trace[0] = v_current
         i_test = I_rheo * 1.2
-        
+
         for i in range(1, steps):
             dv = (-(v_current - E_L) + R_in * i_test) / tau_m * dt
             v_current += dv
@@ -903,60 +918,59 @@ hh_channel_config = {{
                 v_current = 20.0
                 v_trace[i] = v_current
                 if i + 1 < steps:
-                    v_trace[i+1] = V_reset
+                    v_trace[i + 1] = V_reset
                 v_current = V_reset
             else:
                 v_trace[i] = v_current
 
         sim_df = pd.DataFrame({
             "Temps (ms)" if lang_choice == "Français" else "Time (ms)": time_arr,
-            "Potentiel de membrane (mV)" if lang_choice == "Français else" else "Membrane Potential (mV)": v_trace
+            "Potentiel de membrane (mV)" if lang_choice == "Français" else "Membrane Potential (mV)": v_trace,
         })
 
         fig_sim = px.line(
-            sim_df, x=sim_df.columns[0], y=sim_df.columns[1],
+            sim_df,
+            x=sim_df.columns[0],
+            y=sim_df.columns[1],
             title=f"LIF Simulation Preview ({sel_region} | n={len(sub_df)})",
-            height=400
+            height=400,
         )
-        fig_sim.update_layout(plot_bgcolor='#F4F4F4', paper_bgcolor='#F4F4F4', font=dict(color='#111111'))
-        fig_sim.update_traces(line=dict(color='#002FA7', width=2))
+        fig_sim.update_layout(plot_bgcolor="#F4F4F4", paper_bgcolor="#F4F4F4", font=dict(color="#111111"))
+        fig_sim.update_traces(line=dict(color="#002FA7", width=2))
         st.plotly_chart(fig_sim, use_container_width=True)
         st.success(t["t5_sim_ok"])
 
-# --- PRÉPARATION DES LISTES POUR L'EXPORT JSON ---
     sources_list = sub_df["source"].dropna().unique().tolist() if "source" in sub_df.columns else []
     dois_list = sub_df["doi"].dropna().unique().tolist() if "doi" in sub_df.columns else []
 
-
-    # --- EXPORT AU FORMAT JSON / NEUROML-LIKE ---
     export_dict = {
         "metadata": {
             "n_neurons": len(sub_df),
             "brain_region": sel_region,
             "preparation": sel_prep,
             "known_identity": sel_id,
-            "sources": sources_list if "source" in sub_df.columns else [],
-            "dois": dois_list if "doi" in sub_df.columns else []
+            "sources": sources_list,
+            "dois": dois_list,
         },
         "passive_parameters": {
             "resting_membrane_potential_mv": E_L,
             "input_resistance_Mohm": R_in,
             "membrane_time_constant_ms": tau_m,
             "capacitance_pf": C_m,
-            "leak_conductance_ns": g_L
+            "leak_conductance_ns": g_L,
         },
         "action_potential_parameters": {
             "ap_threshold_mv": V_th,
             "ap_reset_mv": V_reset,
             "rheobase_pa": I_rheo,
-            "ahp_amplitude_mv": ahp_amp
+            "ahp_amplitude_mv": ahp_amp,
         },
         "channel_kinetics": {
             "g_max_ns": g_max,
             "v_half_mv": v_half,
             "slope_factor_k_mv": slope_k,
-            "single_channel_conductance_ps": gamma_sc
-        }
+            "single_channel_conductance_ps": gamma_sc,
+        },
     }
     json_str = json.dumps(export_dict, indent=4)
 
@@ -975,21 +989,21 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(t["tabs"])
 # ==========================================
 with tab1:
     st.subheader(t["t1_sub"])
-    
+
     col1, col2, col3 = st.columns(3)
     col1.metric(t["t1_m1"], len(df_filtered))
-    col2.metric(t["t1_m2"], df_filtered['preparation'].nunique())
-    col3.metric(t["t1_m3"], len(df_filtered[df_filtered['known_identity'] != 'Unknown']))
-    
+    col2.metric(t["t1_m2"], df_filtered["preparation"].nunique())
+    col3.metric(t["t1_m3"], len(df_filtered[df_filtered["known_identity"] != "Unknown"]))
+
     st.markdown("<br>", unsafe_allow_html=True)
     st.dataframe(df_filtered, use_container_width=True)
-    
-    csv = df_filtered.to_csv(index=False).encode('utf-8')
+
+    csv = df_filtered.to_csv(index=False).encode("utf-8")
     st.download_button(
         label=t["t1_dl"],
         data=csv,
-        file_name='electrophys_filtered_export.csv',
-        mime='text/csv',
+        file_name="electrophys_filtered_export.csv",
+        mime="text/csv",
     )
 
 # ==========================================
@@ -997,51 +1011,54 @@ with tab1:
 # ==========================================
 with tab2:
     st.subheader(t["t2_sub"])
-    
+
     if len(df_filtered) < 5:
         st.warning(t["t2_warn"])
     else:
         col_opt1, col_opt2 = st.columns(2)
-        color_by = col_opt1.selectbox(t["t2_c1"], ['preparation', 'known_identity', 'brain_region', 'source'])
-        symbol_by = col_opt2.selectbox(t["t2_c2"], ['age_or_div', 'preparation', 'known_identity'])
-        
+        color_by = col_opt1.selectbox(t["t2_c1"], ["preparation", "known_identity", "brain_region", "source"])
+        symbol_by = col_opt2.selectbox(t["t2_c2"], ["age_or_div", "preparation", "known_identity"])
+
         X = df_filtered[FEATURE_COLS]
-        imputer = SimpleImputer(strategy='median')
+        imputer = SimpleImputer(strategy="median")
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(imputer.fit_transform(X))
-        
+
         pca = PCA(n_components=2)
         coords = pca.fit_transform(X_scaled)
-        df_filtered['PC1'] = coords[:, 0]
-        df_filtered['PC2'] = coords[:, 1]
-        
+        df_filtered["PC1"] = coords[:, 0]
+        df_filtered["PC2"] = coords[:, 1]
+
         var_exp = pca.explained_variance_ratio_ * 100
-        
+
         fig = px.scatter(
-            df_filtered, x='PC1', y='PC2',
-            color=color_by, symbol=symbol_by,
-            hover_data=['cell_id', 'brain_region', 'age_or_div', 'known_identity'],
+            df_filtered,
+            x="PC1",
+            y="PC2",
+            color=color_by,
+            symbol=symbol_by,
+            hover_data=["cell_id", "brain_region", "age_or_div", "known_identity"],
             labels={
-                'PC1': f"PC1 ({var_exp[0]:.1f}% variance)",
-                'PC2': f"PC2 ({var_exp[1]:.1f}% variance)"
+                "PC1": f"PC1 ({var_exp[0]:.1f}% variance)",
+                "PC2": f"PC2 ({var_exp[1]:.1f}% variance)",
             },
-            height=600
+            height=600,
         )
         fig.update_layout(
-            plot_bgcolor='#F4F4F4',
-            paper_bgcolor='#F4F4F4',
-            font=dict(color='#111111', family="sans-serif"),
-            title=dict(text=t["t2_title"], font=dict(color='#002FA7', size=16, family="sans-serif"))
+            plot_bgcolor="#F4F4F4",
+            paper_bgcolor="#F4F4F4",
+            font=dict(color="#111111", family="sans-serif"),
+            title=dict(text=t["t2_title"], font=dict(color="#002FA7", size=16, family="sans-serif")),
         )
-        fig.update_traces(marker=dict(size=11, opacity=0.9, line=dict(width=1.5, color='#111111')))
-        
+        fig.update_traces(marker=dict(size=11, opacity=0.9, line=dict(width=1.5, color="#111111")))
+
         config = {
-            'toImageButtonOptions': {
-                'format': 'svg',
-                'filename': 'acp_electrophys_drn',
-                'height': 700,
-                'width': 1000,
-                'scale': 3
+            "toImageButtonOptions": {
+                "format": "svg",
+                "filename": "acp_electrophys_drn",
+                "height": 700,
+                "width": 1000,
+                "scale": 3,
             }
         }
         st.plotly_chart(fig, use_container_width=True, config=config)
@@ -1059,7 +1076,6 @@ with tab3:
     if model is None:
         st.error(t["t3_err"])
     else:
-        # 1. Choix de l'enregistrement à évaluer (unique source pour la prédiction et les z-scores)
         eval_mode = st.radio(
             "Enregistrement à évaluer" if lang_choice == "Français" else "Record to evaluate",
             options=(
@@ -1101,7 +1117,6 @@ with tab3:
                     )
             target_row = pd.Series(manual_vals)
 
-        # 2. Prédiction unique
         x_one = pd.DataFrame(
             [{col: pd.to_numeric(target_row.get(col), errors="coerce") for col in X_train_df.columns}]
         )
@@ -1124,7 +1139,6 @@ with tab3:
         else:
             m_col3.metric(t["t3_n_single"], len(y_train_ser))
 
-        # 3. Graphique probabilités + Tableau z-scores côte à côte
         g_col, z_col = st.columns([1, 1.2])
 
         with g_col:
@@ -1247,7 +1261,6 @@ with tab3:
                     key="rf_zscores_dl_csv",
                 )
 
-        # 4. Importance des variables & métadonnées d'entraînement
         rf_estimator = model.named_steps.get("clf", model) if hasattr(model, "named_steps") else model
         if hasattr(rf_estimator, "feature_importances_"):
             imp_df = pd.DataFrame({
@@ -1281,240 +1294,15 @@ with tab3:
                         doi_url = d if str(d).startswith("http") else f"https://doi.org/{d}"
                         st.markdown(f"- [{d}]({doi_url})")
 
+
 # ==========================================
-# ONGLET 5 : AJOUTER UN NEURONE
+# HELPERS D'ÉCRITURE / SUPPRESSION
 # ==========================================
-
-NON_NA_REQUIRED_COLS = {"cell_id", "source"}
-AUTO_IGNORED_COLS = {"id", "created_at", "updated_at"}
-
-FIELD_LABELS_BY_LANG = {
-    "Français": {
-        "cell_id": "Identifiant cellule (cell_id) *",
-        "source": "Source bibliographique (source) *",
-        "brain_region": "Région cérébrale (brain_region)",
-        "cell_type": "Type / identité cellulaire",
-        "known_identity": "Identité connue (known_identity)",
-        "preparation": "Préparation (preparation)",
-        "age_or_div": "Âge ou DIV (age_or_div)",
-        "species": "Espèce",
-        "n_cells": "Nombre de cellules (n_cells)",
-        "reference_doi": "DOI / Référence (reference_doi)",
-        "rmp_mv": "RMP (mV)",
-        "tau_ms": "Constante de temps tau (ms)",
-        "cm_pf": "Capacitance membranaire Cm (pF)",
-        "rheobase_pa": "Rhéobase (pA)",
-        "ap_threshold_mv": "Seuil PA (mV)",
-        "ap_amplitude_mv": "Amplitude PA (mV)",
-        "ap_half_width_ms": "Demi-largeur PA (ms)",
-        "ahp_amplitude_mv": "Amplitude AHP (mV)",
-        "ahp_duration_ms": "Durée AHP (ms)",
-    },
-    "English": {
-        "cell_id": "Cell identifier (cell_id) *",
-        "source": "Bibliographic source (source) *",
-        "brain_region": "Brain region (brain_region)",
-        "cell_type": "Cell type / identity",
-        "known_identity": "Known identity (known_identity)",
-        "preparation": "Preparation (preparation)",
-        "age_or_div": "Age or DIV (age_or_div)",
-        "species": "Species",
-        "n_cells": "Number of cells (n_cells)",
-        "reference_doi": "DOI / Reference (reference_doi)",
-        "rmp_mv": "RMP (mV)",
-        "tau_ms": "Membrane time constant tau (ms)",
-        "cm_pf": "Membrane capacitance Cm (pF)",
-        "rheobase_pa": "Rheobase (pA)",
-        "ap_threshold_mv": "AP threshold (mV)",
-        "ap_amplitude_mv": "AP amplitude (mV)",
-        "ap_half_width_ms": "AP half-width (ms)",
-        "ahp_amplitude_mv": "AHP amplitude (mV)",
-        "ahp_duration_ms": "AHP duration (ms)",
-    },
-}
-
-
-def render_field_with_na(col_name: str, series_dtype, key_prefix: str = "ins", lang: str = "Français"):
-    """Rend un champ adapté au type de colonne avec option 'Non rapporté' / 'Not reported'."""
-    t_local = LANGUAGES.get(lang, LANGUAGES["Français"])
-    labels_map = FIELD_LABELS_BY_LANG.get(lang, FIELD_LABELS_BY_LANG["Français"])
-    label = labels_map.get(col_name, col_name)
-    is_required_no_na = col_name in NON_NA_REQUIRED_COLS
-
-    if is_required_no_na:
-        val = st.text_input(
-            label,
-            placeholder=t_local["t4_required_ph"],
-            key=f"{key_prefix}_{col_name}_txt",
-        ).strip()
-        return val if val else None
-
-    col_input, col_na = st.columns([4, 1.3], vertical_alignment="bottom")
-    not_reported = col_na.checkbox(
-        t_local["t4_not_reported"],
-        value=True if col_name not in {"brain_region"} else False,
-        key=f"{key_prefix}_{col_name}_na",
-    )
-
-    if not_reported:
-        if pd.api.types.is_numeric_dtype(series_dtype) or col_name in FEATURE_COLS:
-            col_input.number_input(
-                label,
-                value=0.0,
-                disabled=True,
-                key=f"{key_prefix}_{col_name}_num_na",
-            )
-        else:
-            col_input.text_input(
-                label,
-                value="",
-                disabled=True,
-                key=f"{key_prefix}_{col_name}_txt_na",
-            )
-        return None
-
-    if pd.api.types.is_integer_dtype(series_dtype) and col_name not in FEATURE_COLS:
-        val = col_input.number_input(
-            label,
-            value=1,
-            step=1,
-            key=f"{key_prefix}_{col_name}_int",
-        )
-        return int(val)
-
-    if pd.api.types.is_float_dtype(series_dtype) or col_name in FEATURE_COLS:
-        val = col_input.number_input(
-            label,
-            value=0.0,
-            step=0.1,
-            format="%.4f",
-            key=f"{key_prefix}_{col_name}_flt",
-        )
-        return float(val)
-
-    val = col_input.text_input(
-        label,
-        value="",
-        key=f"{key_prefix}_{col_name}_str",
-    ).strip()
-    return val if val else None
-
-
-def _get_pg_columns(pg_conn, table_name: str) -> set[str]:
-    rows = pg_conn.execute(
-        """
-        SELECT column_name
-        FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = %s
-        """,
-        (table_name,),
-    ).fetchall()
-    return {r[0] for r in rows}
-
-
-def update_existing_neuron(
-    db_path: str,
-    cell_id: str,
-    updates: dict[str, object],
-    table_name: str = "neurons_electrophys",
-) -> int:
-    clean_updates = dict(updates)
-    if "known_identity" in clean_updates and clean_updates["known_identity"] is not None:
-        harmonized = harmonize_identity_value(clean_updates["known_identity"])
-        clean_updates["known_identity"] = harmonized if harmonized else "Unknown"
-
-    db_url = _get_supabase_url()
-    if db_url:
-        try:
-            with psycopg.connect(db_url, connect_timeout=5) as pg_conn:
-                existing_cols = _get_pg_columns(pg_conn, table_name)
-                valid_updates = {
-                    col: val
-                    for col, val in clean_updates.items()
-                    if val is not None and col in existing_cols and col != "cell_id"
-                }
-                if not valid_updates:
-                    return 0
-
-                set_clause = ", ".join([f"{col} = %s" for col in valid_updates])
-                params = list(valid_updates.values()) + [cell_id]
-                cur = pg_conn.execute(
-                    f"UPDATE {table_name} SET {set_clause} WHERE cell_id = %s",
-                    tuple(params),
-                )
-                pg_conn.commit()
-                return cur.rowcount
-        except Exception as exc:
-            st.warning(f"Mise à jour Supabase indisponible ({exc}), repli sur SQLite local.")
-
-    conn = sqlite3.connect(db_path)
-    try:
-        cursor = conn.cursor()
-        existing_cols = {
-            row[1] for row in cursor.execute(f"PRAGMA table_info({table_name})").fetchall()
-        }
-        valid_updates = {
-            col: val
-            for col, val in clean_updates.items()
-            if val is not None and col in existing_cols and col != "cell_id"
-        }
-        if not valid_updates:
-            return 0
-
-        set_clause = ", ".join([f"{col} = ?" for col in valid_updates])
-        params = list(valid_updates.values()) + [cell_id]
-        cursor.execute(
-            f"UPDATE {table_name} SET {set_clause} WHERE cell_id = ?",
-            tuple(params),
-        )
-        conn.commit()
-        return cursor.rowcount
-    finally:
-        conn.close()
-
-
-def insert_new_neuron(
-    db_path: str,
-    values: tuple,
-    table_name: str = "neurons_electrophys",
-) -> None:
-    placeholders_pg = ", ".join(["%s"] * len(values))
-    placeholders_sqlite = ", ".join(["?"] * len(values))
-
-    db_url = _get_supabase_url()
-    if db_url:
-        try:
-            with psycopg.connect(db_url, connect_timeout=5) as pg_conn:
-                pg_conn.execute(
-                    f"""
-                    INSERT INTO {table_name} VALUES ({placeholders_pg})
-                    ON CONFLICT (cell_id) DO NOTHING
-                    """,
-                    values,
-                )
-                pg_conn.commit()
-                return
-        except Exception as exc:
-            st.warning(f"Ajout Supabase indisponible ({exc}), repli sur SQLite local.")
-
-    conn = sqlite3.connect(db_path)
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"INSERT OR IGNORE INTO {table_name} VALUES ({placeholders_sqlite})",
-            values,
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def delete_neuron_by_id(
     db_path: str,
     cell_id: str,
     table_name: str = "neurons_electrophys",
 ) -> int:
-    """Supprime un neurone par cell_id (Supabase en priorité, repli sur SQLite)."""
     db_url = _get_supabase_url()
     if db_url:
         try:
@@ -1582,6 +1370,9 @@ def _has_write_access(lang: str) -> bool:
     return False
 
 
+# ==========================================
+# ONGLET 5 : AJOUTER / METTRE À JOUR / SUPPRIMER
+# ==========================================
 with tab5:
     st.subheader(t["t4_sub"])
     st.markdown(t["t4_desc"])
@@ -1597,9 +1388,6 @@ with tab5:
                     st.rerun()
         except Exception:
             pass
-
-        canonical_ids = get_canonical_identities()
-        identity_options = ["Unknown"] + canonical_ids
 
         mode = st.radio(
             t["t4_mode_label"],
@@ -1743,86 +1531,178 @@ with tab5:
                 )
                 current_row = df[df["cell_id"].astype(str) == selected_cell].iloc[0]
 
-                current_harm = harmonize_identity_value(current_row.get("known_identity"))
-                default_ident = current_harm if current_harm in canonical_ids else "Unknown"
-                ident_idx = identity_options.index(default_ident)
+                current_rec_type = (
+                    str(current_row.get("record_type"))
+                    if "record_type" in current_row.index and pd.notna(current_row.get("record_type"))
+                    else "single_cell"
+                )
+                rec_type_idx = 0 if current_rec_type == "single_cell" else 1
 
-                def _initial_str(col_name: str) -> str:
-                    if col_name not in current_row.index:
-                        return ""
-                    val = current_row.get(col_name)
-                    return "" if pd.isna(val) else str(val)
+                record_type_upd = st.radio(
+                    t["t4_rec_type_label"],
+                    options=["single_cell", "group_summary"],
+                    index=rec_type_idx,
+                    format_func=lambda x: t["t4_rec_single"] if x == "single_cell" else t["t4_rec_group"],
+                    horizontal=True,
+                    key=f"upd_record_type_radio_{selected_cell}",
+                )
 
-                with st.form(f"update_neuron_form_{selected_cell}"):
-                    u1, u2 = st.columns(2)
-                    with u1:
-                        upd_ident = st.selectbox(
-                            t["t4_ident"],
-                            options=identity_options,
-                            index=ident_idx,
+                st.caption(t["t4_insert_caption"])
+
+                excluded_in_form = AUTO_IGNORED_COLS | {
+                    "record_type",
+                    "n_cells",
+                    "dispersion_type",
+                    "reference_doi",
+                }
+                sd_cols = [c for c in df.columns if c.endswith("_sd")]
+                excluded_in_form |= set(sd_cols)
+
+                all_cols = [c for c in df.columns if c not in excluded_in_form]
+
+                ordered_cols: list[str] = []
+                for req in ["cell_id", "source"]:
+                    if req in all_cols:
+                        ordered_cols.append(req)
+                for c in all_cols:
+                    if c not in ordered_cols and c not in FEATURE_COLS:
+                        ordered_cols.append(c)
+                for c in FEATURE_COLS:
+                    if c in all_cols and c not in ordered_cols:
+                        ordered_cols.append(c)
+
+                upd_record: dict[str, object] = {
+                    "record_type": record_type_upd,
+                }
+
+                st.markdown(f"#### {t['t4_meta_sec']}")
+                meta_cols = [c for c in ordered_cols if c not in FEATURE_COLS]
+                for idx, col_name in enumerate(meta_cols):
+                    if idx % 2 == 0:
+                        c1, c2 = st.columns(2)
+                    init_val = current_row.get(col_name) if col_name in current_row.index else None
+                    with (c1 if idx % 2 == 0 else c2):
+                        val = render_field_with_na(
+                            col_name,
+                            df[col_name].dtype,
+                            key_prefix=f"upd_{selected_cell}",
+                            lang=lang_choice,
+                            initial_value=init_val,
+                            read_only=(col_name == "cell_id"),
                         )
-                        upd_age = st.text_input(
-                            t["t4_age"],
-                            value=_initial_str("age_or_div"),
-                        )
-                    with u2:
-                        upd_rheo_txt = st.text_input(
-                            t["t4_rheo"],
-                            value=_initial_str("rheobase_pa"),
+                        if col_name == "known_identity" and isinstance(val, str):
+                            harmonized = harmonize_identity_value(val)
+                            val = harmonized if harmonized else "Unknown"
+                        if col_name != "cell_id":
+                            upd_record[col_name] = val
+
+                st.markdown(f"#### {t['t4_phys_sec']}")
+                phys_cols = [c for c in ordered_cols if c in FEATURE_COLS]
+                for idx, col_name in enumerate(phys_cols):
+                    if idx % 2 == 0:
+                        c1, c2 = st.columns(2)
+                    init_val = current_row.get(col_name) if col_name in current_row.index else None
+                    with (c1 if idx % 2 == 0 else c2):
+                        upd_record[col_name] = render_field_with_na(
+                            col_name,
+                            df[col_name].dtype,
+                            key_prefix=f"upd_{selected_cell}",
+                            lang=lang_choice,
+                            initial_value=init_val,
                         )
 
-                    st.markdown(f"**{t['t4_morpho_section']}**")
-                    m1, m2, m3 = st.columns(3)
-                    with m1:
-                        upd_branches_txt = st.text_input(
-                            t["t4_num_branches"],
-                            value=_initial_str("num_branches"),
-                        )
-                        upd_junctions_txt = st.text_input(
-                            t["t4_num_junctions"],
-                            value=_initial_str("num_junctions"),
-                        )
-                    with m2:
-                        upd_maxlen_txt = st.text_input(
-                            t["t4_max_branch_len"],
-                            value=_initial_str("max_branch_length_um"),
-                        )
-                        upd_critrad_txt = st.text_input(
-                            t["t4_crit_radius"],
-                            value=_initial_str("critical_radius_um"),
-                        )
-                    with m3:
-                        upd_sholl_txt = st.text_input(
-                            t["t4_sholl"],
-                            value=_initial_str("sholl_intersections"),
-                        )
+                for sd_col in sd_cols:
+                    upd_record[sd_col] = None
 
-                    upd_submitted = st.form_submit_button(t["t4_update_btn"])
+                if record_type_upd == "group_summary":
+                    st.markdown(f"#### {t['t4_lit_sec']}")
+                    g1, g2, g3 = st.columns(3)
+                    init_ncells = current_row.get("n_cells") if "n_cells" in current_row.index else None
+                    with g1:
+                        n_cells_val = render_field_with_na(
+                            "n_cells",
+                            pd.Series(dtype="int64").dtype,
+                            key_prefix=f"upd_grp_{selected_cell}",
+                            lang=lang_choice,
+                            initial_value=init_ncells,
+                        )
+                        upd_record["n_cells"] = int(n_cells_val) if n_cells_val is not None else None
 
-                    if upd_submitted:
-                        def _to_float_or_none(raw_val: str) -> float | None:
-                            s = raw_val.strip()
-                            if not s:
-                                return None
-                            try:
-                                return float(s.replace(",", "."))
-                            except ValueError:
-                                return None
+                    init_disp = (
+                        current_row.get("dispersion_type")
+                        if "dispersion_type" in current_row.index and pd.notna(current_row.get("dispersion_type"))
+                        else None
+                    )
+                    with g2:
+                        disp_na = st.checkbox(
+                            t["t4_disp_na"],
+                            value=(init_disp is None),
+                            key=f"upd_grp_disp_na_{selected_cell}",
+                        )
+                        disp_idx = 0 if init_disp != "SEM" else 1
+                        disp_type = st.selectbox(
+                            t["t4_disp_type"],
+                            ["SD", "SEM"],
+                            index=disp_idx,
+                            disabled=disp_na,
+                            key=f"upd_grp_disp_type_{selected_cell}",
+                        )
+                        upd_record["dispersion_type"] = None if disp_na else disp_type
 
-                        clean_age = upd_age.strip()
-                        payload: dict[str, object] = {
-                            "known_identity": None if upd_ident == "Unknown" else upd_ident,
-                            "age_or_div": clean_age if clean_age else None,
-                            "rheobase_pa": _to_float_or_none(upd_rheo_txt),
-                            "num_branches": _to_float_or_none(upd_branches_txt),
-                            "num_junctions": _to_float_or_none(upd_junctions_txt),
-                            "max_branch_length_um": _to_float_or_none(upd_maxlen_txt),
-                            "critical_radius_um": _to_float_or_none(upd_critrad_txt),
-                            "sholl_intersections": _to_float_or_none(upd_sholl_txt),
-                        }
+                    init_doi = current_row.get("reference_doi") if "reference_doi" in current_row.index else None
+                    with g3:
+                        doi_val = render_field_with_na(
+                            "reference_doi",
+                            pd.Series(dtype="object").dtype,
+                            key_prefix=f"upd_grp_{selected_cell}",
+                            lang=lang_choice,
+                            initial_value=init_doi,
+                        )
+                        upd_record["reference_doi"] = doi_val
+
+                    if sd_cols:
+                        st.markdown(f"#### {t['t4_disp_sec']}")
+                        for idx, sd_col in enumerate(sd_cols):
+                            if idx % 2 == 0:
+                                s1, s2 = st.columns(2)
+                            init_sd = current_row.get(sd_col) if sd_col in current_row.index else None
+                            with (s1 if idx % 2 == 0 else s2):
+                                raw_disp = render_field_with_na(
+                                    sd_col,
+                                    df[sd_col].dtype,
+                                    key_prefix=f"upd_sd_{selected_cell}",
+                                    lang=lang_choice,
+                                    initial_value=init_sd,
+                                )
+                                if raw_disp is not None and upd_record["dispersion_type"] is not None:
+                                    upd_record[sd_col] = to_sd(
+                                        value=float(raw_disp),
+                                        dispersion_type=upd_record["dispersion_type"],
+                                        n_cells=upd_record["n_cells"],
+                                    )
+                                else:
+                                    upd_record[sd_col] = raw_disp
+
+                if st.button(
+                    t["t4_update_btn"],
+                    type="primary",
+                    key=f"t4_update_submit_btn_{selected_cell}",
+                ):
+                    clean_source = (
+                        (upd_record.get("source") or "").strip()
+                        if isinstance(upd_record.get("source"), str)
+                        else ""
+                    )
+                    if "source" in upd_record and not clean_source:
+                        st.error(t["t4_err_source"])
+                    else:
+                        if "source" in upd_record:
+                            upd_record["source"] = clean_source
 
                         non_empty_payload = {
-                            k: v for k, v in payload.items() if v is not None
+                            k: v
+                            for k, v in upd_record.items()
+                            if v is not None and k != "cell_id"
                         }
 
                         rows_updated = update_neuron(
@@ -1891,13 +1771,15 @@ with tab5:
                             st.success(t["t4_delete_success"].format(selected_to_del))
                             st.rerun()
                         else:
-                            st.info(t["t4_update_noop"].format(selected_to_del))
+                            st.info(t["t4_delete_noop"].format(selected_to_del))
+
 
 # ==========================================
 # ONGLET 4 : MODÉLISATION IN SILICO
 # ==========================================
 with tab4:
     render_modeling_tab(df_filtered, t)
+
 
                 # streamlit run app.py
                 # pour l'arrêter, ctrl + C
