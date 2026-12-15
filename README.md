@@ -2,6 +2,8 @@
 
 An interactive Streamlit dashboard designed to analyze and compare neuronal electrophysiological properties of neurones from acute and organotypic culture slices across brain regions, supporting data-driven neuroscientific research, promote *in silico* modeling and the 3Rs ethical framework (Reduction and Refinement).
 
+Open the Streamlit app: https://electrophysiology-database.streamlit.app
+
 ---
 
 ## Key Features
