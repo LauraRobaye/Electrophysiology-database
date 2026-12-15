@@ -1,16 +1,17 @@
 # Electrophysiology Database
 
-An interactive Streamlit dashboard designed to analyze and compare neuronal electrophysiological properties across brain regions (focusing on Dorsal Raphe Nucleus at first but expending to all brain regions), supporting data-driven neuroscientific research, promote *in silico* modeling and the 3Rs ethical framework (Reduction and Refinement).
+An interactive Streamlit dashboard designed to analyze and compare neuronal electrophysiological properties of neurones from acute and organotypic culture slices across brain regions, supporting data-driven neuroscientific research, promote *in silico* modeling and the 3Rs ethical framework (Reduction and Refinement).
 
 ---
 
 ## Key Features
 
-* **Interactive PCA explorer:** Visualize multidimensional electrophysiological features in a reduced dimensional space to highlight electrophysiological phenotype clusters.
-* **Open Science dual-Database architecture:** Implements a strict separation between public reference datasets (literature controls, Allen Brain Institute data) and private, non-published PhD thesis recordings.
-* **Robust ingestion pipeline:** Automated script (`append_data.py`) with strict validation to ingest batch CSV files safely into local SQLite databases.
-* **Dynamic data merging:** Automatically merges public and local private databases on-the-fly for local analysis while keeping sensitive research data strictly offline during cloud deployment.
-* **In silico modeling:** Uses data from the litterature to predict the behaviour of *in silico* neurones.
+* **Interactive Database Explorer:** Filter recordings by brain region and source, inspect metadata and electrophysiological features, and export filtered subsets as CSV.
+* **Interactive PCA Explorer:** Project multidimensional electrophysiological features into a reduced 2D space (`PC1` / `PC2`) with customizable coloring and marker symbols to explore phenotypic clusters.
+* **Phenotypic Classification & Literature Z-Scores:** Train a Random Forest classifier dynamically on labeled single-cell records with class confidence estimates and feature importances, and compare profiles against literature `group_summary` entries using z-scores (`±2 SD` thresholds).
+* **In Silico Calibration & Modeling:** Extract median and dispersion parameters from filtered recordings to generate simulation snippets (Leaky Integrate-and-Fire / Hodgkin-Huxley) and JSON profiles, with a live Euler preview.
+* **Collaborative Database Modification (`05 // DATABASE MODIFICATION`):** Add new `single_cell` or `group_summary` records (with explicit **Not reported** / `NULL` handling and automatic `SD` conversion from `SEM` when `n_cells` is provided), edit all existing neuron fields with pre-filled values, or delete records under access-code protection.
+* **Cloud & Local Fallback Storage:** Connects to PostgreSQL (Supabase) with automatic fallback to local SQLite databases.
 
 ---
 
@@ -18,8 +19,9 @@ An interactive Streamlit dashboard designed to analyze and compare neuronal elec
 
 * **Language:** Python 3.9+
 * **App & UI:** Streamlit, Plotly
-* **Data Management:** Pandas, SQLite, Python native `csv` library
-* **Version Control:** Git & GitHub
+* **Data & modeling:** Pandas, SQLite, Scikit-Learn
+* **Database:** PostgreSQL (`psycopg`/ Supabase), SQLite
+* **Version control:** Git & GitHub
 
 ---
 
@@ -28,13 +30,15 @@ An interactive Streamlit dashboard designed to analyze and compare neuronal elec
 ```text
 drn-electrophys-comparator/
 ├── data/
-│   ├── public_electrophys.db      # Public reference data (tracked on GitHub)
-│   ├── private_electrophys.db     # Local thesis recordings (ignored by Git)
-│   └── incoming_batch.csv         # Buffer for new data batch ingestion
+│   ├── public_electrophys.db      # Public fallback SQLite database
+│   └── electrophys_database.db    # Local SQLite database
+├── scripts/
+│   └── import_literature_csv.py   # Batch CSV import helper
 ├── src/
-│   ├── append_data.py             # Robust batch ingestion script
-│   └── split_database.py          # Migration script for public/private splitting
-├── app.py                         # Main Streamlit application
+│   ├── ml_pipeline.py             # Feature definitions, Random Forest & z-score helpers
+│   └── update_neuron.py           # Record insertion, dispersion conversion & updates
+├── identity.py                    # Cell identity harmonization helpers
+├── app.py                         # Streamlit application
 ├── requirements.txt               # Project dependencies
-├── .gitignore                     # Security rules for private assets
+├── .gitignore                     # Security rules (ignores secrets and local private files)
 └── README.md
